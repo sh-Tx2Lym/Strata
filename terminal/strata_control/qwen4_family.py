@@ -34,6 +34,10 @@ STRATA_PROGRAM = "strata-q4-lite"
 #: The first component version that holds STRATA_PROGRAM: 0.2.26 stamps ONE engine version, 0.1.74, on every engine and on Control (the coordinator's decision, as 0.2.25 stamped 0.1.73), the shape
 #: component strata-q4-lite included.  An older installed component says "needs a newer engine" for the .strata builds even when the file is there (engine_has_program).
 QWEN4_STRATA_ENGINE_MIN = "0.1.74"
+#: The first q4_lite component whose `strata` reads Unsloth's shard 1 in place (A36): it splits the fused tensors (attn_qkv_gate, ssm_beta_alpha, hc_*_down_inject) in its tensor directory and passes the
+#: in-file MTP block by, so the GGUF build needs no trunk view (trunk40.gguf, a 24 GB copy of shard 1).  None until a release ships it: setup then writes the trunk view as before.
+#: STRATA_QWEN4_GGUF_IN_PLACE=1 / 0 forces the choice (an engine built from this source / a test of the old path).
+QWEN4_GGUF_IN_PLACE_MIN = None
 
 
 def program_file(program: str) -> str:
@@ -103,6 +107,24 @@ def engine_has_program(components=None, program: str = STRATA_PROGRAM) -> bool |
         return True
     except Exception:                                        # noqa: BLE001 - a missing or damaged folder: not judged
         return None
+
+
+def gguf_in_place(components=None) -> bool:
+    """Does the engine read the GGUF build's shard 1 as it is (QWEN4_GGUF_IN_PLACE_MIN)?  Then setup prepares no trunk view and the engine gets --native <shard 1>.  STRATA_QWEN4_GGUF_IN_PLACE=1/0
+    decides by hand; otherwise the newest installed q4_lite component must be that version or newer (no component installed, or no version set yet: False, the trunk view as before).  Never raises."""
+    forced = os.environ.get("STRATA_QWEN4_GGUF_IN_PLACE", "").strip()
+    if forced in ("0", "1"):
+        return forced == "1"
+    if not QWEN4_GGUF_IN_PLACE_MIN:
+        return False
+    try:
+        from strata_control import engine_component as ec, shape_engine
+        have = shape_engine.installed(SHAPE, components)
+        return bool(have) and ec._version_key(have[-1].version) >= ec._version_key(QWEN4_GGUF_IN_PLACE_MIN)
+    except Exception:                                        # noqa: BLE001 - not judged: the trunk view, which every engine reads
+        return False
+
+
 TITLE = "Qwen Qwen4-35B-A3B"
 BY = "Strata's own quantization of Qwen's model"
 BUILDS = ("Compact", "Balanced", "Ultra")
@@ -673,7 +695,10 @@ def kv_resident_args(vram_gb, ram_gb, ctx, *, unified: bool = False, kv: str = "
 def gguf_engine_args(trunk, ple_shard, *, pack=None, profile=None, mtp_rt=None, vision=None, loop=None, ctx=None, kv=None, spec_k=None, vram_gb=None, ram_gb=None, unified: bool = False, backend=None) -> list[str]:
     """The engine's arguments of the GGUF build: --native trunk40.gguf --native-dense-gguf trunk40.gguf --ple-gguf <shard 2>, plus --mtp <rt> --spec 4 when the sidecar is on,
     and --kv-resident N (the elastic KV) when the card and the RAM are given and the context is 64K or more (kv_resident_args).  `--kv` is left out on a Mac (`backend` "metal": the Metal engine stores int8 only and ignores the flag)."""
-    out = (["--pack", str(pack)] if pack else []) + ["--native", str(trunk), "--native-dense-gguf", str(trunk), "--ple-gguf", str(ple_shard)]
+    # `trunk` is the trunk view, or shard 1 itself where the engine reads it in place (gguf_in_place): then the engine finds the dense projections in the model's own shards (shard 2 included) and
+    # --native-dense-gguf is left out - naming shard 1 alone would leave shard 2's layers out
+    view = Path(str(trunk)).name in {gguf_trunk_view(b) for b in GGUF_BUILDS}
+    out = (["--pack", str(pack)] if pack else []) + ["--native", str(trunk)] + (["--native-dense-gguf", str(trunk)] if view else []) + ["--ple-gguf", str(ple_shard)]
     if profile:
         out += ["--expert-profile", str(profile)]
     out += GGUF_RUN_ARGS

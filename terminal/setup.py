@@ -11416,10 +11416,25 @@ def qwen4_gguf_tool(rel: str, what: str, build: str | None = None) -> Path:
     return p
 
 
+def qwen4_pack_source(pack: Path) -> str | None:
+    """The file name a pack was cut from (iq_pack's conversions.json, its first source shard), or None when the pack has no such record."""
+    try:
+        return json.loads((pack / "conversions.json").read_text(encoding="utf-8"))["source_shards"][0]["name"]
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return None
+
+
 def qwen4_gguf_prepare(folder: Path, shard1: Path, pack: Path, build: str | None = None) -> Path:
     """Step 6 of a GGUF build: the 40-block trunk view (tools/qwen4_split_gguf.py writes it beside the shards; its own name per quant, qwen4_family.gguf_trunk_view), then the pack (tools/iq_pack.py: the experts
-    as the GGUF stores them, and the tokenizer).  Each is skipped when it is already there.  Returns the trunk file."""
+    as the GGUF stores them, and the tokenizer).  Each is skipped when it is already there.  Returns the trunk file.
+    An engine that reads shard 1 in place (qwen4_family.gguf_in_place) needs no trunk view: when none is there, the pack is cut from shard 1 itself (iq_pack splits the fused tensors as the engine does) and shard 1
+    is returned.  A trunk view already there is kept and used, so an earlier install runs as it did."""
     trunk = folder / qwen4_family.gguf_trunk_view(build)
+    if not trunk.is_file() and qwen4_family.gguf_in_place():
+        # a pack cut from a trunk view that is gone points into that file: cut it again from shard 1
+        if not (pack / "native_experts.txt").exists() or not (pack / "tokenizer" / "vocab.json").exists() or qwen4_pack_source(pack) != shard1.name:
+            run([sys.executable, str(ROOT / "tools" / "iq_pack.py"), "--gguf", str(shard1), "--out", str(pack), "--compat-bf16"])
+        return shard1
     if not (trunk.is_file() and trunk.stat().st_size > 0 and trunk.stat().st_mtime >= shard1.stat().st_mtime):
         say("  Preparing the trunk view of the model for the engine (a few minutes, one time) ...")
         run([sys.executable, str(qwen4_gguf_tool(qwen4_family.GGUF_SPLIT_TOOL, "prepares the " + (build or qwen4_family.GGUF_BUILD) + " file for the engine", build)), "--gguf", str(shard1), "--out", str(trunk)])
@@ -11465,7 +11480,9 @@ def install_qwen4_gguf(a, family, fam, gpu, hip, amd, cuda_tk, port, adopted, *,
     """Steps 2-7 for a GGUF build of Qwen4-35B-A3B (`model`: UD-Q4_K_XL, UD-IQ4_XS or UD-IQ3_XXS, Unsloth's quants, community-supported), run by the same engine of the shape q4_lite: the two shards (shard 2 holds
     the PLE table, the same file for every quant: no separate PLE download), the picture reader and the MTP drafter when wanted, the trunk view and the pack prepared at install, the engine arguments from
     qwen4_family.gguf_engine_args (the same for every quant)."""
-    qwen4_gguf_tool(qwen4_family.GGUF_SPLIT_TOOL, "prepares the " + model + " file for the engine", model)       # before anything is downloaded
+    in_place = qwen4_family.gguf_in_place() and not (folder / qwen4_family.gguf_trunk_view(model)).is_file()     # the engine reads shard 1 as it is: no trunk view to write (qwen4_gguf_prepare)
+    if not in_place:
+        qwen4_gguf_tool(qwen4_family.GGUF_SPLIT_TOOL, "prepares the " + model + " file for the engine", model)       # before anything is downloaded
     if ple_asked:
         warn(f"--ple does not apply to {model}: its second file holds the PLE table")
     kv = kv or qwen4_family.kv_default(model)
@@ -11494,6 +11511,8 @@ def install_qwen4_gguf(a, family, fam, gpu, hip, amd, cuda_tk, port, adopted, *,
     if mtp_mode != "off" and not (folder / qwen4_family.GGUF_MTP_RT / "dense.bin").is_file():
         left += (qwen4_fit.GGUF_MTP_FETCH_BYTES + qwen4_fit.GGUF_MTP_BYTES) / 1e9      # the draft layer is built at install: the fetched tensors (temporary) and the runtime
     extra_gb = qwen4_fit.gguf_quant(model)["extra_gb"]
+    if in_place:
+        extra_gb = max(extra_gb - qwen4_fit.gguf_quant(model)["trunk_view"] / 1e9, 1.0)      # the pack and the MTP runtime only
     if not (folder / qwen4_family.gguf_trunk_view(model)).is_file():
         left += extra_gb                                             # the trunk view (24.1 GB for UD-Q4_K_XL), the pack and the MTP runtime are written at install
         say(f"  The install also writes about {extra_gb:.0f} GB of prepared files beside the download.")
