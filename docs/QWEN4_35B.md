@@ -67,7 +67,7 @@ strata --pack pack-q4 --native Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf \
 ```
 
 The pack is the same as the trunk view's (dense.bin and index.txt byte for byte; native_experts.txt points into the
-shards instead), and 400 greedy tokens with `--deterministic` match the trunk-view run (R9700, HIP).  It saves the
+shards instead), and 400 greedy tokens with `--deterministic` match the trunk-view run (RX 9070 XT 16 GB, HIP).  It saves the
 24 GB file and the page cache it would take beside shard 1, which llama.cpp or another engine may be reading too.
 Setup still writes the trunk view by default, and an engine given one runs as before.  `STRATA_QWEN4_GGUF_IN_PLACE=1`
 makes setup skip it (the pack is cut from shard 1, `--native` names shard 1); it needs an engine that reads shard 1,
