@@ -90,7 +90,8 @@ export function qwen4BuildOfConfig(config) {
   if (named) return { compact: 'Compact', balanced: 'Balanced', ultra: 'Ultra' }[named[1].toLowerCase()] ?? qwen4GgufBuildOf(named[1]);
   const file = String(qwen4ModelArg(config) ?? ''), strata = /Qwen4-35B-A3B-(Compact|Balanced|Ultra)\.strata$/i.exec(file);
   if (strata) return strata[1][0].toUpperCase() + strata[1].slice(1).toLowerCase();
-  const trunk = /trunk40-(UD-IQ4_XS|UD-IQ3_XXS)\.gguf$/i.exec(file);       // the trunk view of a quant other than the default (qwen4_family.gguf_trunk_view)
+  const trunk = /trunk40-(UD-IQ4_XS|UD-IQ3_XXS)\.gguf$/i.exec(file)       // the trunk view of a quant other than the default (qwen4_family.gguf_trunk_view)
+    ?? /Qwen4-35B-A3B-(UD-Q4_K_XL|UD-IQ4_XS|UD-IQ3_XXS)-00001-of-\d+\.gguf$/i.exec(file);   // shard 1 itself, where the engine reads it in place (qwen4_family.gguf_in_place)
   return /\.gguf$/i.test(file) ? (trunk ? qwen4GgufBuildOf(trunk[1]) : QWEN4_GGUF_BUILD) : null;
 }
 /** Loop is supported for the build and backend this run config names. */

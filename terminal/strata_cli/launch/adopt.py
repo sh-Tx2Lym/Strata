@@ -324,6 +324,9 @@ def plan(*, family: str, model: str, model_dir: Path, data_dir: Path, src: Path,
         shard2 = folder / qwen4_family.GGUF_FILES["shard2"][0]
         tag = (pack_name or (qwen4_family.TAG + model)).lower()
         tokenizer = Path(data_dir) / "packs" / tag / "tokenizer"
+        shard1 = folder / qwen4_family.gguf_files(model)["shard1"][0]
+        if not trunk.is_file() and qwen4_family.gguf_in_place() and shard1.is_file():
+            trunk = shard1                                   # the engine reads shard 1 as it is (no trunk view)
         if not trunk.is_file():
             problems.append(f"{qwen4_family.gguf_trunk_view(model)} (the prepared view of the model) is not in {folder}: setup writes it from the two Unsloth files")
         if not shard2.is_file():
